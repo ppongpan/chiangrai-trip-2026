@@ -3,6 +3,7 @@ import logging
 import os
 import signal
 import sys
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 
@@ -26,9 +27,12 @@ def detect_job(rules):
         except Exception as e:  # noqa: BLE001
             log.exception("process alert %s failed: %s", aid, e)
     # alert ที่นำเข้าจาก FAZ Event Handler และยังไม่ผ่าน pipeline
-    for r in db.query("SELECT id FROM alerts WHERE rule_id LIKE 'faz:%%' AND status='new' AND ai IS NULL "
-                      "AND notified=false ORDER BY id LIMIT 50"):
-        process_alert(r["id"])
+    for r in db.query("SELECT id FROM alerts WHERE rule_id LIKE 'faz:%' AND processed_at IS NULL "
+                      "ORDER BY id LIMIT 50"):
+        try:
+            process_alert(r["id"])
+        except Exception as e:  # noqa: BLE001
+            log.exception("process alert %s failed: %s", r["id"], e)
 
 
 def retention_job():
@@ -60,7 +64,6 @@ def main():
 
 
 def _now():
-    from datetime import datetime, timezone
     return datetime.now(timezone.utc)
 
 

@@ -112,3 +112,38 @@ routing: {{triage: [dead, nokey, fake]}}
     sent = _FakeLLM.calls[-1]["messages"][1]["content"]
     assert "10.9.9.9" not in sent and "[INT_IP_1]" in sent          # masked before sending
     assert out["summary_th"] == "ทดสอบ 10.9.9.9"                     # unmasked after
+
+
+def test_gateway_circuit_breaker(tmp_path):
+    import time
+    cfg = tmp_path / "llm.yaml"
+    cfg.write_text("""
+providers:
+  dead: {type: openai_compatible, base_url: "http://127.0.0.1:1/v1", model: m, timeout: 2, cooldown_seconds: 60}
+routing: {triage: [dead]}
+""")
+    gw = Gateway(str(cfg))
+    for _ in range(2):
+        try:
+            gw.run("triage", "s", {})
+        except RuntimeError as e:
+            last = str(e)
+    assert "พักการใช้งานชั่วคราว" in last                     # รอบที่ 2 ไม่ยิง request ซ้ำ
+    assert gw.providers["dead"].down_until > time.monotonic()
+
+
+def test_faz_checkpoint_always_advances():
+    from datetime import datetime, timedelta, timezone
+    from aisoc.collectors.faz import MAX_CATCHUP, next_checkpoint, window_start
+    now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+    start = now - timedelta(minutes=5)
+    # ไม่ครบ limit -> ไปถึง now
+    assert next_checkpoint([{"ts": start}], now, 10, start) == now
+    # ครบ limit -> หยุดที่ log ล่าสุด (ไม่ข้าม log ที่เหลือ)
+    rows = [{"ts": start + timedelta(minutes=2)}] * 10
+    assert next_checkpoint(rows, now, 10, start) == start + timedelta(minutes=2)
+    # log หนาแน่นในวินาทีเดียว -> ต้องขยับอย่างน้อย 1 วินาที ไม่วนช่วงเดิม
+    cp = next_checkpoint([{"ts": start}] * 10, now, 10, start)
+    assert window_start(cp.isoformat(), now) > start
+    # FAZ ล่มนาน -> ไม่ย้อนเกิน MAX_CATCHUP
+    assert window_start((now - timedelta(days=3)).isoformat(), now) == now - MAX_CATCHUP

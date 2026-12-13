@@ -50,3 +50,39 @@ def test_report_and_posture(setup):
     rid = report.generate(24)
     html = setup.one("SELECT html FROM reports WHERE id=%s", (rid,))["html"]
     assert "รายงานความปลอดภัย" in html and "MITRE" in html
+
+
+def test_closed_alert_is_not_recreated(setup):
+    from aisoc.detection import engine
+    setup.execute("UPDATE alerts SET status='closed' WHERE rule_id='port_scan'")
+    before = setup.one("SELECT count(*) AS n FROM alerts")["n"]
+    engine.run(engine.load_rules())
+    assert setup.one("SELECT count(*) AS n FROM alerts")["n"] == before
+
+
+def test_alert_processed_only_once(setup, monkeypatch):
+    from aisoc import notify, pipeline
+    calls = []
+    monkeypatch.setattr(notify, "send", lambda *a, **k: calls.append(1))
+    row = setup.one("INSERT INTO alerts(rule_id,title,severity,sev_num,dedup_key) "
+                    "VALUES ('faz:test','FAZ test','critical',5,'faz:t1') RETURNING id")
+    pipeline.process_alert(row["id"])
+    pipeline.process_alert(row["id"])
+    from aisoc import worker
+    worker.detect_job([])
+    assert len(calls) == 1
+
+
+def test_unblock_retry_is_bounded(setup, monkeypatch):
+    from aisoc.soar import engine as soar
+
+    class Broken:
+        def unblock_ip(self, ip):
+            raise RuntimeError("fgt down")
+    monkeypatch.setattr(soar, "FortiGate", Broken)
+    a = setup.one("INSERT INTO actions(action_type,target,status,expires_at,detail) VALUES "
+                  "('block_ip','198.51.100.250','executed', now() - interval '1 minute', '{}') RETURNING id")
+    for _ in range(5):
+        soar.expire()
+    r = setup.one("SELECT status, detail FROM actions WHERE id=%s", (a["id"],))
+    assert r["status"] == "unblock_failed" and r["detail"]["unblock_attempts"] == soar.MAX_UNBLOCK_ATTEMPTS

@@ -12,7 +12,9 @@ log = logging.getLogger("aisoc.pipeline")
 
 
 def process_alert(alert_id: int) -> None:
-    a = db.one("SELECT * FROM alerts WHERE id=%s", (alert_id,))
+    # claim แบบ atomic: alert แต่ละตัวผ่าน pipeline ได้ครั้งเดียว (กันประมวลผล/แจ้งเตือนซ้ำ)
+    a = db.one("UPDATE alerts SET processed_at=now() WHERE id=%s AND processed_at IS NULL RETURNING *",
+               (alert_id,))
     if not a:
         return
     en = enrich_ip(a.get("srcip"))

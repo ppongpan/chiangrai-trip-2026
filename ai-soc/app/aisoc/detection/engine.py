@@ -157,7 +157,8 @@ def upsert_alert(rule: dict, hit: dict, samples=None):
     """สร้าง alert ใหม่หรืออัปเดต alert เดิม (ภายใน suppress window) - คืน (id, is_new)"""
     dedup = f"{rule['id']}|{hit['group_value']}"
     suppress = int(rule.get("suppress", 3600))
-    ex = db.one("SELECT id FROM alerts WHERE dedup_key=%s AND status<>'closed' "
+    # รวม alert ที่ปิดแล้วด้วย: ถ้า analyst ปิดไปแล้ว ห้ามสร้างซ้ำจาก event ชุดเดิมในรอบถัดไป
+    ex = db.one("SELECT id FROM alerts WHERE dedup_key=%s "
                 "AND created_at >= now() - make_interval(secs => %s) ORDER BY id DESC LIMIT 1", (dedup, suppress))
     if ex:
         db.execute("UPDATE alerts SET count=GREATEST(count,%s), last_seen=GREATEST(last_seen,%s), updated_at=now() "

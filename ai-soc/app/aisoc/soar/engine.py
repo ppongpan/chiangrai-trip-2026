@@ -16,7 +16,7 @@ from ..config import settings
 from .fortigate import FortiGate
 
 log = logging.getLogger("aisoc.soar")
-ACTIVE = ("pending_approval", "approved", "executed", "dry_run")
+ACTIVE = ("pending_approval", "approved", "executed", "dry_run", "unblock_failed")
 
 
 def can_block(ip) -> tuple[bool, str]:
@@ -100,25 +100,32 @@ def reject(action_id: int, user: str) -> dict:
     return {"status": "rejected"} if n else {"error": "ไม่พบรายการที่รออนุมัติ"}
 
 
-def unblock(action_id: int, user: str) -> dict:
-    a = db.one("SELECT * FROM actions WHERE id=%s AND status IN ('executed','dry_run')", (action_id,))
+MAX_UNBLOCK_ATTEMPTS = 3
+
+
+def unblock(action_id: int, user: str, final_status: str = "released") -> dict:
+    a = db.one("SELECT * FROM actions WHERE id=%s AND status IN ('executed','dry_run','unblock_failed')",
+               (action_id,))
     if not a:
         return {"error": "ไม่พบรายการที่บล็อกอยู่"}
     try:
-        if a["status"] == "executed":
+        if a["status"] in ("executed", "unblock_failed"):
             FortiGate().unblock_ip(a["target"])
-        db.execute("UPDATE actions SET status='released', decided_by=%s, updated_at=now() WHERE id=%s",
-                   (user, action_id))
-        return {"status": "released"}
     except Exception as e:  # noqa: BLE001
+        attempts = int((a.get("detail") or {}).get("unblock_attempts", 0)) + 1
+        # ลองซ้ำได้จำกัดครั้ง แล้วหยุดเพื่อให้คนตรวจ แทนการวนลองทุก 5 นาทีไม่รู้จบ
+        status = "unblock_failed" if attempts >= MAX_UNBLOCK_ATTEMPTS else a["status"]
+        db.execute("UPDATE actions SET status=%s, detail=detail || %s, updated_at=now() WHERE id=%s",
+                   (status, db.J({"unblock_attempts": attempts, "unblock_error": str(e)[:300]}), action_id))
         return {"error": str(e)}
+    db.execute("UPDATE actions SET status=%s, decided_by=%s, updated_at=now() WHERE id=%s",
+               (final_status, user, action_id))
+    return {"status": final_status}
 
 
 def expire() -> int:
     """ปลดบล็อกอัตโนมัติเมื่อครบ TTL"""
     rows = db.query("SELECT id FROM actions WHERE status IN ('executed','dry_run') AND expires_at < now()")
     for r in rows:
-        res = unblock(r["id"], "ttl-expire")
-        if "error" not in res:
-            db.execute("UPDATE actions SET status='expired' WHERE id=%s", (r["id"],))
+        unblock(r["id"], "ttl-expire", final_status="expired")
     return len(rows)

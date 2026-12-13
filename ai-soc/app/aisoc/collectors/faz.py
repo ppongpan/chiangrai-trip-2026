@@ -89,29 +89,21 @@ class FAZClient:
         if not tid:
             raise FAZError(f"logsearch: no tid ({res})")
         out: list[dict] = []
+        page, deadline = 1000, time.time() + 120
         try:
-            offset, page, deadline = 0, 1000, time.time() + 120
+            # จำนวนรอบมีขอบเขตเสมอ: หยุดเมื่อครบ limit / ข้อมูลหมด / หมดเวลา 120 วินาที
             while len(out) < limit:
+                if time.time() > deadline:
+                    raise FAZError("logsearch timeout")
                 r = self._result(self._call("get", [{"url": f"{base}/{tid}", "apiver": 3,
-                                                     "offset": offset, "limit": page}]))
-                pct = int(r.get("percentage", 100) or 0)
+                                                     "offset": len(out), "limit": page}]))
+                done = int(r.get("percentage", 100) or 0) >= 100
                 data = r.get("data") or []
-                if pct < 100 and not data:
-                    if time.time() > deadline:
-                        raise FAZError("logsearch timeout")
-                    time.sleep(1)
-                    continue
                 out.extend(data)
-                offset += len(data)
-                total = r.get("total-count") or r.get("return-lines")
-                if len(data) < page and pct >= 100:
+                if done and len(data) < page:  # ค้นเสร็จและอ่านหน้าสุดท้ายแล้ว
                     break
-                if total and offset >= int(total) and pct >= 100:
-                    break
-                if not data:
+                if not data:                   # FAZ ยังค้นไม่เสร็จ รอแล้วอ่าน offset เดิม
                     time.sleep(1)
-                    if time.time() > deadline:
-                        break
         finally:
             try:
                 self._call("delete", [{"url": f"{base}/{tid}", "apiver": 3}])
@@ -132,6 +124,26 @@ def _fmt(dt: datetime) -> str:
     return dt.astimezone(ZoneInfo(settings.tz)).strftime("%Y-%m-%d %H:%M:%S")
 
 
+MAX_CATCHUP = timedelta(hours=6)
+
+
+def window_start(last: str | None, now: datetime) -> datetime:
+    """ช่วงเวลาที่จะดึง: ต่อจาก checkpoint (ซ้อน 60 วินาที กันตก log, ข้อมูลซ้ำถูกกรองด้วย uid)
+    และไม่ย้อนเกิน MAX_CATCHUP เพื่อไม่ให้ query ใหญ่ขึ้นเรื่อยๆ เมื่อ FAZ ล่มนาน"""
+    if not last:
+        return now - timedelta(minutes=settings.faz_initial_lookback)
+    return max(datetime.fromisoformat(last) - timedelta(seconds=60), now - MAX_CATCHUP)
+
+
+def next_checkpoint(rows: list[dict], now: datetime, limit: int, start: datetime) -> datetime:
+    """ถ้าดึงได้ครบ limit แสดงว่ายังมี log ค้าง -> เลื่อน checkpoint ไปแค่ log ล่าสุดที่ได้ (รอบหน้าอ่านต่อ)
+    แทนการกระโดดไป now ซึ่งจะทำให้ log ที่เหลือหายไป"""
+    if rows and len(rows) >= limit:
+        # บังคับให้เดินหน้าอย่างน้อย 1 วินาทีต่อรอบ กันการวนอ่านช่วงเดิมซ้ำไม่รู้จบ
+        return min(now, max(max(r["ts"] for r in rows), start + timedelta(seconds=61)))
+    return now
+
+
 def poll() -> int:
     """ดึง log ใหม่จาก FAZ ทุก logtype โดยใช้ checkpoint + overlap 60 วินาที (กันซ้ำด้วย uid)"""
     if not settings.faz_enabled or not settings.faz_url:
@@ -143,9 +155,7 @@ def poll() -> int:
         client.login()
         for lt in settings.faz_logtypes:
             key = f"faz:last:{lt}"
-            last = db.kv_get(key)
-            start = (datetime.fromisoformat(last) - timedelta(seconds=60)) if last else \
-                now - timedelta(minutes=settings.faz_initial_lookback)
+            start = window_start(db.kv_get(key), now)
             flt = settings.faz_traffic_filter if lt == "traffic" else ""
             try:
                 logs = client.search_logs(lt, _fmt(start), _fmt(now), flt, settings.faz_max_logs)
@@ -154,7 +164,7 @@ def poll() -> int:
                 continue
             rows = [normalize(x, "faz", lt) for x in logs]
             db.insert_events(rows)
-            db.kv_set(key, now.isoformat())
+            db.kv_set(key, next_checkpoint(rows, now, settings.faz_max_logs, start).isoformat())
             total += len(rows)
             log.info("FAZ %s: %d logs", lt, len(rows))
         if settings.faz_fetch_alerts:

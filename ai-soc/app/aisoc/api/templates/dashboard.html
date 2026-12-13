@@ -99,7 +99,7 @@
     <table><tr><th>#</th><th>การกระทำ</th><th>เป้าหมาย</th><th>สถานะ</th><th>โดย</th><th>หมดอายุ</th><th></th></tr>
     {% for a in actions %}<tr><td>{{ a.id }}</td><td>{{ a.action_type }}</td><td>{{ a.target }}</td><td>{{ a.status }}</td>
       <td>{{ a.decided_by or '-' }}</td><td class="muted">{{ a.expires_at.strftime('%d/%m %H:%M') if a.expires_at else '' }}</td>
-      <td>{% if a.status in ('executed','dry_run') %}<button onclick="act({{ a.id }},'unblock')">ปลดบล็อก</button>{% endif %}</td></tr>
+      <td>{% if a.status in ('executed','dry_run','unblock_failed') %}<button onclick="act({{ a.id }},'unblock')">ปลดบล็อก</button>{% endif %}</td></tr>
     {% else %}<tr><td colspan="7" class="muted">ไม่มี</td></tr>{% endfor %}</table>
   </section>
 

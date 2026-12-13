@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS alerts (
   dedup_key TEXT,
   notified BOOLEAN NOT NULL DEFAULT false
 );
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS alerts_created ON alerts (created_at);
+CREATE INDEX IF NOT EXISTS alerts_unprocessed ON alerts (id) WHERE processed_at IS NULL;
 CREATE INDEX IF NOT EXISTS alerts_dedup ON alerts (dedup_key, created_at);
 
 CREATE TABLE IF NOT EXISTS actions (
