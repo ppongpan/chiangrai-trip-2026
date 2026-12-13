@@ -1,0 +1,82 @@
+name: aisoc
+
+x-app: &app
+  build: .
+  image: aisoc:latest
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://aisoc:${POSTGRES_PASSWORD:?ตั้ง POSTGRES_PASSWORD ใน .env}@postgres:5432/aisoc
+  volumes:
+    - ./config:/app/config:ro
+  depends_on:
+    postgres:
+      condition: service_healthy
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aisoc
+      POSTGRES_DB: aisoc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?ตั้ง POSTGRES_PASSWORD ใน .env}
+      TZ: ${TZ:-Asia/Bangkok}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aisoc -d aisoc"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Web dashboard + REST API  ->  http://<server>:8080
+  api:
+    <<: *app
+    command: ["uvicorn", "aisoc.api.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
+    ports:
+      - "${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Collector + Detection + AI + SOAR + Report scheduler
+  worker:
+    <<: *app
+    command: ["python", "-m", "aisoc.worker"]
+    ports:
+      - "${SYSLOG_HOST_PORT:-514}:5514/udp"   # FortiGate/FAZ ส่ง syslog เข้ามาที่ udp/514
+
+  # ---- Local LLM (เปิดด้วย: docker compose --profile local-llm up -d) ----
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+    # ถ้ามี NVIDIA GPU (ติดตั้ง nvidia-container-toolkit แล้ว) ให้เปิดส่วนนี้
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 5 && ollama pull ${LOCAL_LLM_MODEL:-qwen2.5:7b-instruct}"]
+    restart: "no"
+
+volumes:
+  pgdata:
+  ollama:

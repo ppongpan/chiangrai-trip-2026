@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<style>
+  body { font-family: "Sarabun", "Noto Sans Thai", Tahoma, sans-serif; color: #1d2433; margin: 32px auto; max-width: 960px; line-height: 1.55; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; border-bottom: 2px solid #e3e7ef; padding-bottom: 4px; margin-top: 28px; }
+  .muted { color: #6b7385; font-size: 13px; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+  .card { border: 1px solid #e3e7ef; border-radius: 8px; padding: 12px 16px; min-width: 150px; }
+  .card b { display: block; font-size: 24px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin-top: 8px; }
+  th, td { border-bottom: 1px solid #edf0f5; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f6f8fb; }
+  .sev { padding: 1px 8px; border-radius: 10px; font-size: 12px; color: #fff; }
+  .s5, .critical { background: #b42318; } .s4, .high { background: #d9480f; } .s3, .medium { background: #b7791f; } .s2, .low { background: #4a7bd0; } .s1, .info { background: #8a93a6; }
+  .ai { background: #f4f7ff; border-left: 4px solid #3b5bdb; padding: 12px 16px; border-radius: 4px; }
+  .ok { color: #2b8a3e; } .bad { color: #b42318; }
+  @media print { body { margin: 0; } .noprint { display: none; } }
+</style>
+</head>
+<body>
+<p class="noprint"><button onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button></p>
+<h1>{{ title }}</h1>
+<div class="muted">สร้างเมื่อ {{ generated }} · AI-SOC (FortiAnalyzer){% if provider %} · วิเคราะห์โดย LLM: {{ provider }}{% endif %}</div>
+
+<div class="cards">
+  {% for s in d.by_severity %}<div class="card"><span class="sev {{ s.severity }}">{{ s.severity }}</span><b>{{ s.n }}</b>alerts</div>{% endfor %}
+  <div class="card">Posture Score<b>{{ p.score if p.score is not none else '-' }} <small>({{ p.grade }})</small></b></div>
+  <div class="card">MITRE Coverage<b>{{ p.coverage.percent if p.coverage.percent is not none else '-' }}%</b></div>
+</div>
+
+<h2>บทสรุปผู้บริหาร</h2>
+{% if ai and not ai.error %}
+<div class="ai">
+  <p><b>ระดับความเสี่ยง: {{ ai.risk_level }}</b></p>
+  <p>{{ ai.executive_summary }}</p>
+  {% if ai.key_risks %}<p><b>ความเสี่ยงสำคัญ</b></p><ul>{% for x in ai.key_risks %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  {% if ai.recommendations %}<p><b>ข้อเสนอแนะ</b></p><ol>{% for x in ai.recommendations %}<li>{{ x }}</li>{% endfor %}</ol>{% endif %}
+  {% if ai.posture_comment %}<p><b>ความเห็นต่อการป้องกัน:</b> {{ ai.posture_comment }}</p>{% endif %}
+</div>
+{% else %}
+<p class="muted">ไม่มีบทสรุปจาก AI{% if ai and ai.error %} ({{ ai.error }}){% endif %} - ดูตัวเลขด้านล่าง</p>
+{% endif %}
+
+<h2>เหตุการณ์สำคัญ (High/Critical)</h2>
+<table><tr><th>#</th><th>ระดับ</th><th>เหตุการณ์</th><th>ต้นทาง</th><th>AI</th><th>สถานะ</th></tr>
+{% for a in d.top_incidents %}<tr><td>{{ a.id }}</td><td><span class="sev {{ a.severity }}">{{ a.severity }}</span></td>
+<td>{{ a.title }}{% if a.summary %}<div class="muted">{{ a.summary }}</div>{% endif %}</td><td>{{ a.srcip or '-' }}</td><td>{{ a.verdict or '-' }}</td><td>{{ a.status }}</td></tr>
+{% else %}<tr><td colspan="6" class="ok">ไม่พบเหตุการณ์ระดับ High/Critical</td></tr>{% endfor %}
+</table>
+
+<h2>แหล่งโจมตีสูงสุด</h2>
+<table><tr><th>IP</th><th>ประเทศ</th><th>AbuseIPDB</th><th>alerts</th><th>ระดับสูงสุด</th></tr>
+{% for a in d.top_attackers %}<tr><td>{{ a.srcip }}</td><td>{{ a.country or '-' }}</td><td>{{ a.abuse or '-' }}</td><td>{{ a.alerts }}</td><td><span class="sev s{{ a.sev }}">{{ a.sev }}</span></td></tr>{% endfor %}
+</table>
+
+<h2>Detection rule ที่ทำงานบ่อย</h2>
+<table><tr><th>Rule</th><th>ตัวอย่าง</th><th>จำนวน</th></tr>
+{% for r in d.top_rules %}<tr><td>{{ r.rule_id }}</td><td>{{ r.example }}</td><td>{{ r.n }}</td></tr>{% endfor %}
+</table>
+
+<h2>IPS signature ที่พบบ่อย</h2>
+<table><tr><th>Signature</th><th>จำนวน</th><th>แหล่งต้นทาง</th><th>ระดับ</th></tr>
+{% for r in d.top_ips_signatures %}<tr><td>{{ r.attack }}</td><td>{{ r.n }}</td><td>{{ r.sources }}</td><td><span class="sev s{{ r.sev }}">{{ r.sev }}</span></td></tr>
+{% else %}<tr><td colspan="4" class="muted">ไม่มีข้อมูล IPS</td></tr>{% endfor %}
+</table>
+
+<h2>การประเมินการป้องกัน (Defense Posture)</h2>
+{% set e = p.effectiveness %}
+<p>IPS: เหตุการณ์ {{ e.ips_events or 0 }} ครั้ง, บล็อก {{ e.ips_blocked or 0 }} ({{ e.ips_block_rate if e.ips_block_rate is not none else '-' }}%),
+<span class="{{ 'bad' if e.ips_high_not_blocked else 'ok' }}">ระดับสูงที่ไม่ถูกบล็อก {{ e.ips_high_not_blocked or 0 }}</span>
+· False positive rate: {{ e.false_positive_rate if e.false_positive_rate is not none else '-' }}%</p>
+<table><tr><th>ระดับ</th><th>ข้อตรวจพบ (FortiGate config)</th><th>วิธีแก้</th></tr>
+{% for f in p.findings %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.item }}</td><td>{{ f.fix }}</td></tr>
+{% else %}<tr><td colspan="3" class="muted">{{ p.device.note if p.device and p.device.note else 'ไม่พบปัญหา config' }}</td></tr>{% endfor %}
+</table>
+<p><b>MITRE ATT&CK detection coverage</b></p>
+<table><tr><th>Technique</th><th>ชื่อ</th><th>ตรวจจับได้</th></tr>
+{% for t in p.coverage.techniques %}<tr><td>{{ t.technique }}</td><td>{{ t.name }}</td><td class="{{ 'ok' if t.covered else 'bad' }}">{{ '✔' if t.covered else '✘ ยังไม่มี rule' }}</td></tr>{% endfor %}
+</table>
+
+<h2>ปริมาณ log และการตอบสนอง</h2>
+<table><tr><th>ประเภท log</th><th>จำนวน</th></tr>{% for v in d.log_volume %}<tr><td>{{ v.category }}</td><td>{{ v.n }}</td></tr>{% endfor %}</table>
+<table><tr><th>สถานะ action (SOAR)</th><th>จำนวน</th></tr>{% for v in d.response_actions %}<tr><td>{{ v.status }}</td><td>{{ v.n }}</td></tr>{% else %}<tr><td colspan="2" class="muted">ไม่มี</td></tr>{% endfor %}</table>
+</body>
+</html>

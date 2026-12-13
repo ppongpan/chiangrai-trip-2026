@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-SOC Dashboard</title>
+<style>
+  :root { --bd: #e3e7ef; --mut: #6b7385; }
+  body { font-family: "Sarabun", "Noto Sans Thai", Tahoma, sans-serif; margin: 0; background: #f5f7fb; color: #1d2433; }
+  header { background: #101828; color: #fff; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
+  header small { color: #98a2b3; }
+  main { padding: 20px 24px; max-width: 1400px; margin: auto; }
+  section { background: #fff; border: 1px solid var(--bd); border-radius: 10px; padding: 16px 20px; margin-bottom: 18px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; }
+  .card { background: #fff; border: 1px solid var(--bd); border-radius: 10px; padding: 12px 18px; min-width: 130px; }
+  .card b { display: block; font-size: 26px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { border-bottom: 1px solid #edf0f5; padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { background: #f8fafc; font-weight: 600; }
+  .sev { padding: 1px 8px; border-radius: 10px; font-size: 12px; color: #fff; white-space: nowrap; }
+  .critical { background: #b42318; } .high { background: #d9480f; } .medium { background: #b7791f; } .low { background: #4a7bd0; } .info { background: #8a93a6; }
+  .muted { color: var(--mut); font-size: 12.5px; }
+  .ai { background: #f4f7ff; border-left: 3px solid #3b5bdb; padding: 6px 10px; margin-top: 6px; border-radius: 4px; }
+  .warn { color: #b42318; font-weight: 600; }
+  button { cursor: pointer; border: 1px solid var(--bd); background: #fff; border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 13px; }
+  button.p { background: #b42318; color: #fff; border-color: #b42318; }
+  button.g { background: #2b8a3e; color: #fff; border-color: #2b8a3e; }
+  details summary { cursor: pointer; color: #3b5bdb; font-size: 12.5px; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 6px; font-size: 12px; overflow: auto; max-height: 360px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #eef2f7; font-size: 12px; }
+  tr.closed { opacity: .5; }
+</style>
+</head>
+<body>
+<header>
+  <div><b>AI-SOC</b> <small>FortiAnalyzer · SIEM + SOAR + AI</small></div>
+  <small>
+    {% if s.demo_mode %}<span class="pill">DEMO MODE</span>{% endif %}
+    {% if s.soar_dry_run %}<span class="pill">SOAR DRY-RUN</span>{% endif %}
+    {% if s.soar_auto_block %}<span class="pill">AUTO-BLOCK ON</span>{% endif %}
+    · {{ user }}
+  </small>
+</header>
+<main>
+  <div class="cards" style="margin-bottom:18px">
+    <div class="card">Log (24 ชม.)<b>{{ events24 }}</b></div>
+    {% for x in sev %}<div class="card"><span class="sev {{ x.severity }}">{{ x.severity }}</span><b>{{ x.n }}</b>alerts 24 ชม.</div>{% endfor %}
+    <div class="card">รออนุมัติ<b>{{ pending|length }}</b></div>
+  </div>
+
+  {% if pending %}
+  <section id="actions">
+    <h2>⏳ รออนุมัติการตอบสนอง (SOAR)</h2>
+    <table><tr><th>#</th><th>การกระทำ</th><th>เป้าหมาย</th><th>เหตุผล</th><th>AI</th><th></th></tr>
+    {% for a in pending %}
+      <tr><td>{{ a.id }}</td><td>{{ a.action_type }}</td><td><b>{{ a.target }}</b></td><td>{{ a.reason }}</td>
+      <td>{{ (a.detail or {}).ai_verdict or '-' }} {{ (a.detail or {}).ai_confidence or '' }}</td>
+      <td><button class="p" onclick="act({{ a.id }},'approve')">อนุมัติบล็อก</button> <button onclick="act({{ a.id }},'reject')">ปฏิเสธ</button></td></tr>
+    {% endfor %}</table>
+  </section>
+  {% endif %}
+
+  <section>
+    <h2>🚨 Alerts</h2>
+    <table><tr><th>#</th><th>ระดับ</th><th>เหตุการณ์ / AI วิเคราะห์</th><th>ต้นทาง</th><th>ครั้ง</th><th>เวลาล่าสุด</th><th>สถานะ</th><th></th></tr>
+    {% for a in alerts %}{% set ai = a.ai or {} %}
+      <tr id="alert-{{ a.id }}" class="{{ a.status }}">
+        <td>{{ a.id }}</td>
+        <td><span class="sev {{ a.severity }}">{{ a.severity }}</span></td>
+        <td><b>{{ a.title }}</b>
+          <div class="muted">{{ a.rule_id }} · MITRE {{ (a.mitre or [])|join(', ') }}{% if a.enrichment and a.enrichment.get('abuse_score') is not none %} · AbuseIPDB {{ a.enrichment.abuse_score }}% {{ a.enrichment.country or '' }}{% endif %}</div>
+          {% if ai.summary_th %}
+          <div class="ai">🤖 <b>{{ ai.verdict }}</b> ({{ ai.confidence }}%) · {{ ai.attack_stage }} · โจมตีสำเร็จ: {{ ai.attack_succeeded }} <span class="muted">[{{ ai.provider }}]</span><br>
+            {{ ai.summary_th }}
+            {% if ai.recommended_actions %}<br><b>แนะนำ:</b> {{ ai.recommended_actions|join(' / ') }}{% endif %}
+            {% if ai.defense_gaps %}<br><b>ช่องโหว่การป้องกัน:</b> {{ ai.defense_gaps|join(' / ') }}{% endif %}
+            {% if ai.injection_suspected %}<br><span class="warn">⚠️ พบความพยายามหลอก AI (prompt injection) ใน log</span>{% endif %}
+            {% if ai.guard_note %}<br><span class="warn">{{ ai.guard_note }}</span>{% endif %}
+          </div>
+          {% elif ai.error %}<div class="muted">AI: {{ ai.error }}</div>{% endif %}
+          <details><summary>หลักฐาน</summary><pre>{{ a.evidence|tojson(indent=1) }}</pre></details>
+        </td>
+        <td>{{ a.srcip or '-' }}{% if a.user_name %}<div class="muted">{{ a.user_name }}</div>{% endif %}</td>
+        <td>{{ a.count }}</td>
+        <td class="muted">{{ a.last_seen.strftime('%d/%m %H:%M:%S') if a.last_seen else '' }}</td>
+        <td>{{ a.status }}{% if a.feedback %}<div class="muted">{{ a.feedback }}</div>{% endif %}</td>
+        <td>{% if a.status != 'closed' %}
+          <button onclick="st({{ a.id }},'closed','true_positive')">ปิด (TP)</button>
+          <button onclick="st({{ a.id }},'closed','false_positive')">ปิด (FP)</button>{% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="8" class="muted">ยังไม่มี alert</td></tr>{% endfor %}
+    </table>
+  </section>
+
+  <section>
+    <h2>🛡️ ประวัติการตอบสนอง</h2>
+    <table><tr><th>#</th><th>การกระทำ</th><th>เป้าหมาย</th><th>สถานะ</th><th>โดย</th><th>หมดอายุ</th><th></th></tr>
+    {% for a in actions %}<tr><td>{{ a.id }}</td><td>{{ a.action_type }}</td><td>{{ a.target }}</td><td>{{ a.status }}</td>
+      <td>{{ a.decided_by or '-' }}</td><td class="muted">{{ a.expires_at.strftime('%d/%m %H:%M') if a.expires_at else '' }}</td>
+      <td>{% if a.status in ('executed','dry_run') %}<button onclick="act({{ a.id }},'unblock')">ปลดบล็อก</button>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">ไม่มี</td></tr>{% endfor %}</table>
+  </section>
+
+  <section>
+    <h2>📊 รายงาน & ประเมินการป้องกัน</h2>
+    <p><button class="g" onclick="gen(24)">สร้างรายงาน 24 ชม.</button> <button onclick="gen(168)">รายงาน 7 วัน</button>
+       <button onclick="pos()">ประเมิน Posture</button> <span id="msg" class="muted"></span></p>
+    <pre id="posture" style="display:none"></pre>
+    <table><tr><th>#</th><th>รายงาน</th><th>Posture</th><th>สร้างเมื่อ</th></tr>
+    {% for r in reports %}<tr><td>{{ r.id }}</td><td><a href="/reports/{{ r.id }}" target="_blank">{{ r.title }}</a></td><td>{{ r.score or '-' }}</td>
+      <td class="muted">{{ r.created_at.strftime('%d/%m/%Y %H:%M') }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">ยังไม่มีรายงาน (สร้างอัตโนมัติทุกวันเวลา {{ s.report_hour }}:00)</td></tr>{% endfor %}</table>
+  </section>
+</main>
+<script>
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) alert((j.error || j.detail || r.status));
+  return j;
+}
+async function act(id, op) {
+  if (!confirm({approve: 'ยืนยันบล็อก IP นี้บน FortiGate?', reject: 'ปฏิเสธรายการนี้?', unblock: 'ปลดบล็อก IP นี้?'}[op])) return;
+  await post(`/api/actions/${id}/${op}`); location.reload();
+}
+async function st(id, status, feedback) { await post(`/api/alerts/${id}/status`, {status, feedback}); location.reload(); }
+async function gen(h) { document.getElementById('msg').textContent = 'กำลังสร้างรายงาน (AI อาจใช้เวลาสักครู่)...';
+  const j = await post('/api/reports/generate', {hours: h}); if (j.id) window.open('/reports/' + j.id); location.reload(); }
+async function pos() { const el = document.getElementById('posture'); el.style.display = 'block'; el.textContent = 'กำลังประเมิน...';
+  const r = await fetch('/api/posture'); el.textContent = JSON.stringify(await r.json(), null, 1); }
+setTimeout(() => { if (!document.querySelector('details[open]') && document.getElementById('posture').style.display === 'none') location.reload(); }, 60000);
+</script>
+</body>
+</html>

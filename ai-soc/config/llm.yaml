@@ -1,0 +1,37 @@
+# LLM providers - ค่า ${VAR:-default} อ่านจากไฟล์ .env
+#
+# type: openai_compatible ใช้ได้กับ Ollama / vLLM / LM Studio / llama.cpp / LocalAI / OpenAI / Typhoon ฯลฯ
+# type: anthropic         ใช้กับ Claude
+# mask: true  = ปกปิด IP ภายใน / username / hostname ก่อนส่ง (ควรเปิดเสมอสำหรับ cloud)
+
+providers:
+  local:
+    type: openai_compatible
+    base_url: ${LOCAL_LLM_BASE_URL:-http://ollama:11434/v1}
+    model: ${LOCAL_LLM_MODEL:-qwen2.5:7b-instruct}
+    api_key: ${LOCAL_LLM_API_KEY:-}
+    mask: false          # อยู่ในองค์กร ไม่ต้องปกปิด
+    json_mode: true
+    timeout: 300
+    verify_tls: ${LOCAL_LLM_VERIFY_TLS:-true}
+
+  openai:
+    type: openai_compatible
+    base_url: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+    model: ${OPENAI_MODEL:-}
+    api_key: ${OPENAI_API_KEY:-}
+    require_api_key: true
+    mask: true
+
+  claude:
+    type: anthropic
+    model: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+    api_key: ${ANTHROPIC_API_KEY:-}
+    mask: true
+
+# ลำดับการเลือกใช้ (ตัวแรกที่พร้อมใช้งาน; ถ้าล้มเหลวจะลองตัวถัดไป)
+# provider ที่ไม่มี api_key / model จะถูกข้ามอัตโนมัติ
+routing:
+  triage: [local, claude, openai]
+  report: [local, claude, openai]
+  default: [local, claude, openai]

@@ -1,0 +1,155 @@
+# Detection rules (แก้ไขได้โดยไม่ต้องแก้โค้ด แล้ว restart worker)
+#
+# ฟิลด์ที่ใช้ใน filter / group_by ได้:
+#   category  : traffic | event | ips | virus | webfilter | app-ctrl | dns | anomaly ...
+#   subtype, action, outcome (success|failure), sev_num (1-5), srcip, dstip, dstport,
+#   user_name, devname, msg, source
+#   ชื่อฟิลด์อื่นจะอ่านจาก log ดิบของ FortiOS เช่น attack, url, logdesc, srccountry
+# operator: ค่าเดียว (=), list (IN), {in, not_in, like, not_like, gte, lte, gt, lt, ne, exists}
+# window / suppress เป็นวินาที
+
+rules:
+  - id: vpn_bruteforce
+    title: "SSL-VPN brute force จาก {group} ({count} ครั้ง)"
+    type: threshold
+    severity: high
+    mitre: [T1110]
+    filter: {category: event, subtype: vpn, outcome: failure}
+    group_by: srcip
+    window: 300
+    threshold: 10
+
+  - id: admin_bruteforce
+    title: "พยายามเดารหัสผ่าน Admin FortiGate จาก {group} ({count} ครั้ง)"
+    type: threshold
+    severity: high
+    mitre: [T1110]
+    filter: {category: event, subtype: system, outcome: failure, logdesc: {like: "%login%"}}
+    group_by: srcip
+    window: 300
+    threshold: 5
+
+  - id: bruteforce_then_success
+    title: "Brute force สำเร็จ! {group} login ผ่านหลังล้มเหลว {count} ครั้ง"
+    description: "ล้มเหลวหลายครั้งแล้วตามด้วย login สำเร็จจาก IP เดียวกัน = บัญชีอาจถูกยึด"
+    type: sequence
+    severity: critical
+    mitre: [T1110, T1078]
+    group_by: srcip
+    window: 900
+    first: {threshold: 5, filter: {category: event, outcome: failure}}
+    then: {filter: {category: event, outcome: success}}
+
+  - id: password_spraying
+    title: "Password spraying จาก {group}: ลอง {count} บัญชี"
+    type: distinct
+    severity: high
+    mitre: [T1110.003]
+    filter: {category: event, outcome: failure}
+    group_by: srcip
+    distinct: user_name
+    window: 900
+    threshold: 8
+
+  - id: distributed_bruteforce
+    title: "Brute force แบบกระจาย: บัญชี {group} ถูกลองจาก {count} IP"
+    description: "การโจมตีอัตโนมัติ/AI-driven มักกระจาย IP เพื่อหลบ threshold ต่อ IP"
+    type: distinct
+    severity: high
+    mitre: [T1110.004]
+    filter: {category: event, outcome: failure}
+    group_by: user_name
+    distinct: srcip
+    window: 1800
+    threshold: 15
+
+  - id: port_scan
+    title: "Port scan จาก {group} ({count} พอร์ต)"
+    type: distinct
+    severity: medium
+    mitre: [T1046]
+    filter: {category: traffic}
+    group_by: srcip
+    distinct: dstport
+    window: 120
+    threshold: 50
+
+  - id: host_sweep
+    title: "Network sweep จาก {group} ({count} เครื่องปลายทาง)"
+    type: distinct
+    severity: medium
+    mitre: [T1046, T1018]
+    filter: {category: traffic, action: [deny, timeout, close]}
+    group_by: srcip
+    distinct: dstip
+    window: 300
+    threshold: 50
+
+  - id: ips_critical_not_blocked
+    title: "IPS ตรวจพบการโจมตีระดับสูงแต่ไม่ได้บล็อก จาก {group}"
+    description: "action เป็น detected/pass แปลว่า traffic ผ่านไปถึงเป้าหมาย - ตรวจ IPS profile ด่วน"
+    type: match
+    severity: critical
+    mitre: [T1190]
+    filter: {category: ips, sev_num: {gte: 4}, action: {not_in: [dropped, blocked, reset, reset_client, reset_server, clear_session]}}
+    group_by: srcip
+    window: 600
+
+  - id: ips_repeated_attack
+    title: "IPS บล็อกการโจมตีจาก {group} ซ้ำ {count} ครั้ง"
+    type: threshold
+    severity: medium
+    mitre: [T1190]
+    filter: {category: ips, sev_num: {gte: 3}}
+    group_by: srcip
+    window: 900
+    threshold: 5
+
+  - id: malware_detected
+    title: "ตรวจพบมัลแวร์ที่เครื่อง {group}"
+    type: match
+    severity: high
+    mitre: [T1204]
+    filter: {category: virus}
+    group_by: srcip
+    window: 600
+
+  - id: botnet_c2
+    title: "การเชื่อมต่อไปยัง Botnet/C2 จาก {group}"
+    type: match
+    severity: critical
+    mitre: [T1071]
+    filter: {msg: {like: "%botnet%"}}
+    group_by: srcip
+    window: 600
+
+  - id: admin_config_change
+    title: "มีการแก้ไข config FortiGate โดย {group}"
+    type: match
+    severity: low
+    mitre: [T1098]
+    filter: {category: event, subtype: system, logdesc: {like: "%configured%"}}
+    group_by: user_name
+    window: 600
+
+  - id: c2_beaconing
+    title: "พฤติกรรม C2 beaconing: {group} (ทุก ~{mean_interval_sec} วินาที)"
+    description: "เชื่อมต่อออกเป็นจังหวะสม่ำเสมอผิดธรรมชาติ - จับ malware ที่ signature จับไม่ได้"
+    type: beaconing
+    severity: high
+    mitre: [T1071, T1573]
+    window: 3600
+    min_count: 12
+    cv_max: 0.15
+    min_interval: 10
+    exclude_ports: [53, 123]
+    suppress: 21600
+
+  - id: dns_tunneling
+    title: "สงสัย DNS tunneling/DGA: {group}"
+    type: dns_tunnel
+    severity: high
+    mitre: [T1071.004, T1568.002]
+    window: 900
+    min_unique: 50
+    min_entropy: 3.5
