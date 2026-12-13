@@ -1,5 +1,7 @@
 # AI-SOC สำหรับ FortiAnalyzer (SIEM + SOAR + AI, รองรับ Local LLM)
 
+![Dashboard](docs/dashboard.png)
+
 ระบบดึง log และ event จาก **FortiAnalyzer API** และรับ **syslog** จาก FortiGate แบบ real-time จากนั้นตรวจจับการโจมตีด้วย rule และ behavioral detection แล้วให้ **AI** วิเคราะห์ ระบบตอบสนองด้วยการบล็อก IP บน FortiGate (ผ่านการอนุมัติ), แจ้งเตือนผ่าน LINE, Telegram, Teams หรือ Email และออก **รายงานพร้อมประเมินการป้องกัน (Posture Score)**
 
 ```
